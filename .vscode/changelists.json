@@ -1,0 +1,12 @@
+{
+  "changelists": [
+    {
+      "name": "Default",
+      "files": [
+        "src/kwin_gamepad_pointer/notify.py",
+        ".vscode/changelists.json"
+      ]
+    }
+  ],
+  "active": "Default"
+}
