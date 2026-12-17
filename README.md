@@ -256,6 +256,27 @@ If the chord does not fire:
 3. Check permissions on `/dev/input/eventX` and `/dev/uinput`, and that a
    notification backend works (`notify-send test`).
 
+### Ubuntu / sudo pitfalls
+
+- **Never run `./install.sh` with `sudo`** (or as root). The script
+  already uses `sudo` internally, only for the system packages.
+  Everything else — venv, `~/.config`, the systemd **user** service —
+  belongs to your normal user. With sudo it all lands in `/root` and
+  `systemctl --user` fails with `$DBUS_SESSION_BUS_ADDRESS and
+  $XDG_RUNTIME_DIR not defined`. The installer now refuses to run as
+  root and tells you this. (`KWIN_GAMEPAD_POINTER_ALLOW_ROOT=1`
+  overrides, for containers/tests only.)
+- Enable/start the service **without** sudo, from a graphical/logind
+  session: `systemctl --user enable --now gamepad-pointer-toggle.service`
+  — likewise, never `sudo systemctl --user …`.
+- `Cannot update time stamp of directory 'src/kwin_gamepad_pointer.egg-info'`:
+  a previous root/sudo run left root-owned build artifacts in the
+  checkout. Remove them (`sudo rm -rf src/*.egg-info build dist`) and
+  re-run `./install.sh` as your user. Current installers build from a
+  clean temporary copy, so this only affects manual `pip install .`.
+- Ubuntu splits `ensurepip` into `python3-venv`; the installer includes
+  it in the `apt` dependencies (`python3 -m venv` fails without it).
+
 ## The original problem (background)
 
 The symptom was the gamepad turning into a mouse under Sunshine, over USB

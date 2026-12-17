@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kwin-gamepad-pointer"
-version = "1.0.0"
+version = "1.0.1"
 description = "Gamepad-as-pointer mode for KDE Plasma (Wayland): configurable evdev-to-uinput mapping with an on-pad toggle chord"
 readme = "README.md"
 license = "MIT"

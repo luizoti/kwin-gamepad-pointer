@@ -264,6 +264,27 @@ Se o atalho não dispara:
 3. Verifique permissões de `/dev/input/eventX` e `/dev/uinput` e se um
    backend de notificação funciona (`notify-send teste`).
 
+### Ubuntu / problemas com sudo
+
+- **Nunca rode `./install.sh` com `sudo`** (nem como root). O script já
+  usa `sudo` internamente, só para os pacotes do sistema. Todo o resto —
+  venv, `~/.config`, o serviço systemd **de usuário** — é do seu usuário
+  normal. Com sudo, tudo vai parar em `/root` e o `systemctl --user`
+  falha com `$DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined`.
+  O instalador agora recusa rodar como root e avisa isso.
+  (`KWIN_GAMEPAD_POINTER_ALLOW_ROOT=1` ignora, só para containers/testes.)
+- Habilite/inicie o serviço **sem** sudo, numa sessão gráfica/logind:
+  `systemctl --user enable --now gamepad-pointer-toggle.service` — e
+  nunca `sudo systemctl --user …`.
+- `Cannot update time stamp of directory 'src/kwin_gamepad_pointer.egg-info'`:
+  uma execução anterior como root deixou artefatos de build do root no
+  checkout. Remova (`sudo rm -rf src/*.egg-info build dist`) e rode
+  `./install.sh` de novo como seu usuário. Os instaladores atuais
+  compilam a partir de uma cópia temporária limpa, então isso só afeta o
+  `pip install .` manual.
+- No Ubuntu, o `ensurepip` fica no pacote `python3-venv`; o instalador
+  já o inclui nas dependências do `apt` (`python3 -m venv` falha sem ele).
+
 ## O problema original (contexto)
 
 O sintoma era o controle virar mouse no Sunshine, igual por USB e BT. O

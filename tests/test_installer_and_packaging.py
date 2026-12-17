@@ -1,4 +1,6 @@
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,6 +10,9 @@ from kwin_gamepad_pointer import __version__
 from kwin_gamepad_pointer.installer import (
     SYSTEM_PACKAGES,
     _choose_method,
+    _make_build_tree,
+    _session_available,
+    _should_refuse_root,
     render_unit,
     system_install_commands,
 )
@@ -54,6 +59,66 @@ class TestChooseMethod(unittest.TestCase):
             _choose_method("pipx", evdev_python=Path("/usr/bin/python3"), has_pipx=False),
             "pipx",
         )
+
+
+class TestRootGuard(unittest.TestCase):
+    def test_root_is_refused(self):
+        self.assertTrue(_should_refuse_root(euid=0, dry_run=False, allow_root=False))
+
+    def test_normal_user_is_not_refused(self):
+        self.assertFalse(_should_refuse_root(euid=1000, dry_run=False, allow_root=False))
+
+    def test_dry_run_and_override_are_not_refused(self):
+        self.assertFalse(_should_refuse_root(euid=0, dry_run=True, allow_root=False))
+        self.assertFalse(_should_refuse_root(euid=0, dry_run=False, allow_root=True))
+
+    def test_unknown_euid_is_not_refused(self):
+        self.assertFalse(_should_refuse_root(euid=None, dry_run=False, allow_root=False))
+
+
+class TestSessionAvailable(unittest.TestCase):
+    def test_runtime_dir_env_wins(self):
+        self.assertTrue(_session_available("/run/user/1000", 1000, lambda p: p == "/run/user/1000"))
+        self.assertFalse(_session_available("/nonexistent", 1000, lambda p: False))
+
+    def test_falls_back_to_run_user_uid(self):
+        self.assertTrue(_session_available(None, 1000, lambda p: p == "/run/user/1000"))
+        self.assertFalse(_session_available(None, 1000, lambda p: False))
+        self.assertFalse(_session_available(None, None, lambda p: True))
+
+
+class TestBuildTree(unittest.TestCase):
+    def test_copy_excludes_stale_build_artifacts(self):
+        """Regression: root-owned src/*.egg-info broke pip on Ubuntu."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "checkout"
+            (src / "src" / "kwin_gamepad_pointer.egg-info").mkdir(parents=True)
+            (src / "src" / "kwin_gamepad_pointer.egg-info" / "PKG-INFO").write_text("stale")
+            (src / ".git").mkdir()
+            (src / "graphify-out").mkdir()
+            (src / "dist").mkdir()
+            (src / "pyproject.toml").write_text("[build-system]\n")
+            (src / "src" / "module.py").write_text("# ok\n")
+            tmp_root, dest = _make_build_tree(src, dry_run=False)
+            self.addCleanup(lambda: shutil.rmtree(tmp_root, ignore_errors=True))
+            self.assertTrue((dest / "pyproject.toml").is_file())
+            self.assertTrue((src / "src" / "module.py").is_file() or (dest / "src" / "module.py").is_file())
+            self.assertFalse((dest / "src" / "kwin_gamepad_pointer.egg-info").exists())
+            self.assertFalse((dest / ".git").exists())
+            self.assertFalse((dest / "graphify-out").exists())
+            self.assertFalse((dest / "dist").exists())
+
+    def test_dry_run_uses_source_as_is(self):
+        tmp_root, dest = _make_build_tree(Path("/some/checkout"), dry_run=True)
+        self.assertIsNone(tmp_root)
+        self.assertEqual(dest, Path("/some/checkout"))
+
+
+class TestAptDependencies(unittest.TestCase):
+    def test_apt_includes_python3_venv(self):
+        # Ubuntu splits ensurepip into python3-venv; without it
+        # `python3 -m venv` fails during install.
+        self.assertIn("python3-venv", SYSTEM_PACKAGES["apt-get"]["required"])
 
 
 class TestRenderUnit(unittest.TestCase):

@@ -13,6 +13,24 @@ set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+# Nunca rode com sudo/root: tudo que o instalador configura e por usuario
+# (~/.local, ~/.config, servico systemd --user). Com sudo, instala em /root
+# e o `systemctl --user` falha por falta de sessao ($XDG_RUNTIME_DIR).
+# O script ja usa sudo internamente, so para os pacotes do sistema.
+if [[ $EUID -eq 0 && "${KWIN_GAMEPAD_POINTER_ALLOW_ROOT:-}" != "1" ]]; then
+    _skip_guard=0
+    for _arg in "$@"; do
+        case "$_arg" in --dry-run|--help|-h) _skip_guard=1 ;; esac
+    done
+    if [[ $_skip_guard -eq 0 ]]; then
+        echo "erro: nao rode ./install.sh com sudo/root." >&2
+        echo "       Rode como seu usuario normal: ./install.sh" >&2
+        echo "       (o script usa sudo apenas para instalar os pacotes do sistema)" >&2
+        echo "       Override para containers/testes: KWIN_GAMEPAD_POINTER_ALLOW_ROOT=1" >&2
+        exit 1
+    fi
+fi
+
 # Sem python3 nem o instalador roda: tenta instala-lo primeiro.
 if ! command -v python3 >/dev/null 2>&1; then
     echo "python3 nao encontrado; tentando instala-lo..." >&2

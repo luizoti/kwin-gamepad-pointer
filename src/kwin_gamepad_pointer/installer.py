@@ -18,12 +18,14 @@ every command without executing (or writing) anything.
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from importlib import resources
 from pathlib import Path
 
@@ -44,8 +46,10 @@ SYSTEM_PACKAGES: dict[str, dict[str, list[str]]] = {
         "optional": ["kf6-kconfig"],
     },
     "apt-get": {
-        "required": ["python3", "python3-evdev", "systemd", "libnotify-bin"],
-        "optional": [],
+        # python3-venv: Ubuntu splits ensurepip out of python3, without
+        # it `python3 -m venv` fails.
+        "required": ["python3", "python3-venv", "python3-evdev", "systemd", "libnotify-bin"],
+        "optional": ["kwriteconfig6"],
     },
     "pacman": {
         "required": ["python", "python-evdev", "libnotify", "systemd"],
@@ -53,7 +57,7 @@ SYSTEM_PACKAGES: dict[str, dict[str, list[str]]] = {
     },
     "zypper": {
         "required": ["python3", "python3-evdev", "libnotify-tools", "systemd"],
-        "optional": ["kf6-kconfig"],
+        "optional": ["kf6-kconfig", "python3-venv"],
     },
     "apk": {
         "required": ["python3", "py3-evdev", "libnotify"],
@@ -96,6 +100,77 @@ def _sudo_prefix() -> list[str] | None:
     if shutil.which("sudo"):
         return ["sudo"]
     return None
+
+
+def _should_refuse_root(*, euid: int | None, dry_run: bool, allow_root: bool) -> bool:
+    if dry_run or allow_root or euid is None:
+        return False
+    return euid == 0
+
+
+def _refuse_root_if_needed(dry_run: bool) -> bool:
+    """Refuse to install as root/sudo (except --dry-run / explicit override).
+
+    Everything this installer sets up is per-user: ~/.config, ~/.local
+    and the systemd *user* service. Running the whole script under sudo
+    installs into /root and `systemctl --user` then fails because there
+    is no user session bus for root. The script already uses sudo
+    internally, only for the system packages.
+    """
+    allow = os.environ.get("KWIN_GAMEPAD_POINTER_ALLOW_ROOT", "").strip().lower() in (
+        "1", "true", "yes",
+    )
+    euid = os.geteuid() if hasattr(os, "geteuid") else None
+    if not _should_refuse_root(euid=euid, dry_run=dry_run, allow_root=allow):
+        return False
+    log("erro: nao rode com sudo/root (exemplo errado: sudo ./install.sh)")
+    log("       Este instalador ja usa sudo apenas para os pacotes do sistema;")
+    log("       o restante (venv, ~/.config, servico systemd de usuario) e do seu usuario.")
+    log("       Com sudo tudo iria para /root e o `systemctl --user` falharia")
+    log("       (sem $XDG_RUNTIME_DIR/$DBUS_SESSION_BUS_ADDRESS para o root).")
+    log("       Rode novamente como usuario normal: ./install.sh")
+    if os.environ.get("SUDO_USER"):
+        log("       Artefatos de uma execucao anterior como root podem travar o pip; limpe com:")
+        log("         sudo rm -rf src/*.egg-info build dist")
+    log("       (override para containers/testes: KWIN_GAMEPAD_POINTER_ALLOW_ROOT=1)")
+    return True
+
+
+def _session_available(runtime_dir: str | None, uid: int | None, exists) -> bool:
+    """True when a systemd user session (logind) seems reachable."""
+    if runtime_dir:
+        return exists(runtime_dir)
+    return uid is not None and exists(f"/run/user/{uid}")
+
+
+def _user_session_available() -> bool:
+    euid = os.geteuid() if hasattr(os, "geteuid") else None
+    return _session_available(
+        os.environ.get("XDG_RUNTIME_DIR"), euid, lambda p: Path(p).is_dir()
+    )
+
+
+_BUILD_IGNORE = shutil.ignore_patterns(
+    ".git", "graphify-out", "dist", "build", "__pycache__", "*.egg-info",
+    ".venv", "venv", ".pytest_cache", ".ruff_cache", "*.pyc",
+)
+
+
+def _make_build_tree(source: Path, dry_run: bool) -> tuple[Path | None, Path]:
+    """Copy the source tree to a temp dir for pip/pipx to build from.
+
+    Building in place makes setuptools write ``src/*.egg-info`` into the
+    checkout; if a previous run did that as root, pip as the normal user
+    dies with "Cannot update time stamp of directory ...egg-info".
+    Building from a clean copy avoids the problem entirely.
+    Returns (temp_root_or_None, path_to_build).
+    """
+    if dry_run:
+        return None, source
+    tmp_root = Path(tempfile.mkdtemp(prefix="kwin-gamepad-pointer-build-"))
+    dest = tmp_root / (source.name or "kwin-gamepad-pointer")
+    shutil.copytree(source, dest, ignore=_BUILD_IGNORE)
+    return tmp_root, dest
 
 
 def detect_manager() -> str | None:
@@ -226,6 +301,10 @@ def install_python_package(
         log(f"erro: pyproject.toml nao encontrado em {source}")
         return None
 
+    tmp_root, source = _make_build_tree(source, dry_run)
+    if tmp_root is not None:
+        atexit.register(shutil.rmtree, tmp_root, ignore_errors=True)
+
     evdev_python = _python_with_evdev()
     chosen = _choose_method(method, evdev_python=evdev_python, has_pipx=bool(shutil.which("pipx")))
     if chosen == "venv" and evdev_python is not None:
@@ -331,6 +410,8 @@ def _systemctl_user(*args: str, dry_run: bool = False) -> bool:
 # -------------------------------------------------------------------- flows
 
 def do_install(args: argparse.Namespace) -> int:
+    if _refuse_root_if_needed(args.dry_run):
+        return 2
     if args.chord and not re.fullmatch(r"[A-Za-z0-9_+( )]+", args.chord):
         log(f"erro: --chord invalido: {args.chord!r}")
         return 2
@@ -359,13 +440,24 @@ def do_install(args: argparse.Namespace) -> int:
         except OSError as exc:
             log(f"aviso: nao consegui criar o mapeamento padrao: {exc}")
 
+    service_started = False
     if not args.no_service:
-        _systemctl_user("daemon-reload", dry_run=args.dry_run)
-        if not _systemctl_user("enable", SERVICE_NAME, dry_run=args.dry_run):
-            log("aviso: nao consegui habilitar o servico (sem sessao systemd de usuario?)")
-        if not _systemctl_user("restart", SERVICE_NAME, dry_run=args.dry_run):
-            log("aviso: nao consegui iniciar o servico; inicie com:")
-            log(f"       systemctl --user enable --now {SERVICE_NAME}")
+        if not args.dry_run and not _user_session_available():
+            # No logind user session (root/sudo shell, container, SSH
+            # without lingering): `systemctl --user` can only fail with
+            # "$DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not
+            # defined" -- say so once, clearly, instead of three times.
+            log("aviso: sem sessao systemd de usuario detectada (sem $XDG_RUNTIME_DIR):")
+            log("       o servico foi escrito mas NAO habilitado/iniciado ainda.")
+            log(f"       Numa sessao grafica, SEM sudo, rode: systemctl --user enable --now {SERVICE_NAME}")
+        else:
+            _systemctl_user("daemon-reload", dry_run=args.dry_run)
+            if not _systemctl_user("enable", SERVICE_NAME, dry_run=args.dry_run):
+                log("aviso: nao consegui habilitar o servico (sem sessao systemd de usuario?)")
+            service_started = _systemctl_user("restart", SERVICE_NAME, dry_run=args.dry_run) or args.dry_run
+            if not service_started:
+                log("aviso: nao consegui iniciar o servico; inicie com (sem sudo):")
+                log(f"       systemctl --user enable --now {SERVICE_NAME}")
     else:
         log("pulando servico systemd (--no-service)")
 
@@ -376,11 +468,16 @@ def do_install(args: argparse.Namespace) -> int:
     print(f"  mapeamento: {CONFIG_DIR}/mapping.conf")
     if not args.no_service and not args.dry_run:
         print()
-        print("Teste: pressione o atalho no controle ou rode: gamepad-pointer-toggle --toggle")
+        if service_started:
+            print("Teste: pressione o atalho no controle ou rode: gamepad-pointer-toggle --toggle")
+        else:
+            print(f"Habilite o servico (sem sudo): systemctl --user enable --now {SERVICE_NAME}")
     return 0
 
 
 def do_uninstall(args: argparse.Namespace) -> int:
+    if _refuse_root_if_needed(args.dry_run):
+        return 2
     print("Removendo gamepad-pointer-toggle...")
     _systemctl_user("disable", "--now", SERVICE_NAME, dry_run=args.dry_run)
 

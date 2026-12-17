@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1]
+
+Installer fixes reported on Ubuntu:
+
+### Fixed
+
+- Installing under `sudo`/root no longer silently installs into `/root`
+  and then fails at `systemctl --user` (`$DBUS_SESSION_BUS_ADDRESS and
+  $XDG_RUNTIME_DIR not defined`): the installer now refuses early with
+  instructions (run without sudo; it elevates only for system packages).
+  `KWIN_GAMEPAD_POINTER_ALLOW_ROOT=1` overrides for containers/tests.
+- `systemctl --user` is only invoked when a logind user session is
+  detected; otherwise one clear warning replaces three bus errors, with
+  the exact `systemctl --user enable --now …` command to run later
+  (without sudo).
+- pip builds now run from a clean temporary copy of the source tree, so
+  a root-owned `src/*.egg-info` left by a previous sudo run no longer
+  breaks the install ("Cannot update time stamp of directory").
+- apt dependencies now include `python3-venv` (Ubuntu splits `ensurepip`
+  out of `python3`, without which `python3 -m venv` fails) and,
+  optionally, `kwriteconfig6`.
+
 ## [1.0.0]
 
 First packaged release. The single-file daemon from previous revisions
