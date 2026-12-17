@@ -29,6 +29,7 @@ def _warn(msg: str) -> None:
     print(f"[gamepad-toggle] {msg}", file=sys.stderr, flush=True)
 
 APP_NAME = "kwin-gamepad-pointer"
+NOTIFY_APP_NAME = "Kwin Gamepad Pointer"
 ENV_DISABLE = "KWIN_GAMEPAD_POINTER_NO_NOTIFY"
 
 
@@ -67,7 +68,7 @@ def notify(title: str, body: str) -> bool:
             [
                 "notify-send",
                 "-a",
-                APP_NAME,
+                NOTIFY_APP_NAME,
                 "-i",
                 "input-gaming",
                 "--expire-time=3000",
@@ -81,14 +82,14 @@ def notify(title: str, body: str) -> bool:
         _warn("aviso: notify-send falhou; tentando outros backends")
     if shutil.which("kdialog"):
         result = subprocess.run(
-            ["kdialog", "--title", APP_NAME, "--passivepopup", f"{title}\n{body}", "3"],
+            ["kdialog", "--title", NOTIFY_APP_NAME, "--passivepopup", f"{title}\n{body}", "3"],
             capture_output=True,
         )
         if result.returncode == 0:
             return True
     if shutil.which("zenity"):
         result = subprocess.run(
-            ["zenity", "--notification", "--app-name=" + APP_NAME, "--text", f"{title}: {body}"],
+            ["zenity", "--notification", "--app-name=" + NOTIFY_APP_NAME, "--text", f"{title}: {body}"],
             capture_output=True,
         )
         if result.returncode == 0:
