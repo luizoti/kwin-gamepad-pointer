@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Graphify knowledge graph (local tooling output)
+graphify-out/

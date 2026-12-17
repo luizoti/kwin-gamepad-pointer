@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kwin-gamepad-pointer"
+version = "1.0.0"
+description = "Gamepad-as-pointer mode for KDE Plasma (Wayland): configurable evdev-to-uinput mapping with an on-pad toggle chord"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+    { name = "Luiz Antonio Lazoti" },
+]
+keywords = [
+    "kde",
+    "kwin",
+    "plasma",
+    "wayland",
+    "gamepad",
+    "evdev",
+    "uinput",
+    "sunshine",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Desktop Environment :: K Desktop Environment (KDE)",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "evdev>=1.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/luizoti/kwin-gamepad-pointer"
+Repository = "https://github.com/luizoti/kwin-gamepad-pointer"
+Issues = "https://github.com/luizoti/kwin-gamepad-pointer/issues"
+Changelog = "https://github.com/luizoti/kwin-gamepad-pointer/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = [
+    "build",
+    "pytest",
+    "ruff",
+    "twine",
+]
+
+[project.scripts]
+kwin-gamepad-pointer = "kwin_gamepad_pointer.cli:main"
+# Historical name: kept for the systemd service and existing scripts/docs.
+gamepad-pointer-toggle = "kwin_gamepad_pointer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kwin_gamepad_pointer = ["data/*", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]

@@ -1,0 +1,43 @@
+name: Publish to PyPI
+
+# Triggered by pushing a version tag (e.g. v1.0.0).
+# Uses PyPI trusted publishing: configure the publisher for this repo in
+# pypa.org (owner/repo/workflow/environment) -- no API token secrets needed.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: pip install build twine pytest
+      - name: Test
+        run: python -m pytest -q || python -m unittest discover -s tests
+      - name: Build sdist + wheel
+        run: |
+          python -m build
+          twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # required for PyPI trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

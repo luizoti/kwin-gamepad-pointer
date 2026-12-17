@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Development shim: run the packaged CLI straight from a source checkout.
+
+Installed users should use the ``gamepad-pointer-toggle`` /
+``kwin-gamepad-pointer`` console scripts created by pip/pipx instead.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+
+from kwin_gamepad_pointer.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

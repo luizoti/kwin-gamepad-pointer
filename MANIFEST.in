@@ -1,0 +1,7 @@
+include LICENSE README.md README.pt-BR.md CHANGELOG.md pyproject.toml install.sh
+graft src/kwin_gamepad_pointer/data
+global-exclude *.py[cod]
+global-exclude __pycache__
+prune graphify-out
+prune dist
+prune build
