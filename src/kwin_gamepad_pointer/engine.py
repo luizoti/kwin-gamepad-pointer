@@ -6,6 +6,7 @@ import math
 import os
 import select
 import signal
+import subprocess
 import time
 
 try:
@@ -80,6 +81,9 @@ class Engine:
         self.dpad_source_active: dict[str, set[str]] = {}
         self._skip_dpad_cache_until = 0.0
         self._skip_dpad_cached = False
+        self._blocked_apps_cache_until = 0.0
+        self._blocked_apps_cached = False
+        self._auto_inactive_for_app = False
 
         self.pressed: set[tuple] = set()
         self.held_scroll: set[tuple] = set()
@@ -221,6 +225,9 @@ class Engine:
         if on == self.active:
             return self.active
         if on:
+            if self._blocked_by_app():
+                log("modo ponteiro: ativacao bloqueada (app em execucao)")
+                return self.active
             self.active = True
             self.last_tick = time.monotonic()
             for k in self.acc:
@@ -374,6 +381,37 @@ class Engine:
                     self._dpad_release(name, "hat")
 
     # -------------------------------------------------------------- injecao
+    @staticmethod
+    def _any_process_running(names: set[str]) -> bool:
+        names_l = {n.lower() for n in names}
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            return False
+        for proc in entries:
+            if not proc.isdigit():
+                continue
+            try:
+                with open(f"/proc/{proc}/comm", encoding="utf-8", errors="ignore") as fh:
+                    comm = fh.read().strip().lower()
+            except OSError:
+                continue
+            for name in names_l:
+                if comm == name or comm == name[:15]:
+                    return True
+        return False
+
+    def _blocked_by_app(self) -> bool:
+        apps = getattr(self.mapping, "inactive_while_apps", None)
+        if not apps:
+            return False
+        now = time.monotonic()
+        if now < self._blocked_apps_cache_until:
+            return self._blocked_apps_cached
+        self._blocked_apps_cache_until = now + 1.0
+        self._blocked_apps_cached = self._any_process_running(apps)
+        return self._blocked_apps_cached
+
     def _dpad_suppressed(self) -> bool:
         apps = getattr(self.mapping, "skip_dpad_apps", None)
         if not apps:
@@ -386,8 +424,21 @@ class Engine:
             classes = active_window_classes()
         except Exception:
             classes = set()
-        self._skip_dpad_cached = bool(classes & apps)
-        return self._skip_dpad_cached
+        if classes & apps:
+            self._skip_dpad_cached = True
+            return True
+        # Fallback: alguns ambientes bloqueiam queryWindowInfo; se o processo
+        # do app alvo estiver rodando, suprime o D-pad (melhor que duplicar).
+        for name in apps:
+            try:
+                r = subprocess.run(["pgrep", "-ix", name], capture_output=True, timeout=0.5)
+            except Exception:
+                continue
+            if r.returncode == 0:
+                self._skip_dpad_cached = True
+                return True
+        self._skip_dpad_cached = False
+        return False
 
     def _dpad_press(self, name: str, source: str) -> None:
         sources = self.dpad_source_active.setdefault(name, set())
@@ -518,6 +569,21 @@ class Engine:
     def tick(self, now: float) -> None:
         dt = now - self.last_tick
         self.last_tick = now
+
+        # App bloqueado em execucao: forca modo inativo e reativa ao sair.
+        if self._blocked_by_app():
+            if self.active:
+                log("modo ponteiro: desativado (app bloqueado em execucao)")
+                self._auto_inactive_for_app = True
+                self.set_active(False)
+                write_file(STATE_FILE, "off")
+            if not self.active or dt <= 0:
+                return
+        elif self._auto_inactive_for_app:
+            self._auto_inactive_for_app = False
+            log("modo ponteiro: reativado (app bloqueado encerrado)")
+            self.set_active(True)
+            write_file(STATE_FILE, "on")
 
         # atalho segurado: alterna somente depois de mapping.hold segundos
         if self.chord_since is not None and not self.chord_fired:

@@ -9,10 +9,10 @@ from .constants import KWIN_DEST, KWIN_IFACE, KWIN_PATH, KWIN_PLUGIN, KWRITE
 from .util import log
 
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
+def _run(cmd: list[str], timeout: float = 2.0) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True)
-    except OSError:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
         return None
 
 
@@ -41,13 +41,29 @@ def ensure_kwin_plugin_off() -> None:
 
 def active_window_classes() -> set[str]:
     """Return lowercase identifiers for the active KWin window (best-effort)."""
-    r = _run(["busctl", "--user", "call", KWIN_DEST, KWIN_PATH, KWIN_IFACE, "queryWindowInfo"])
-    if not r or r.returncode != 0:
-        return set()
-    out = r.stdout.lower()
     classes: set[str] = set()
-    for key in ("resourceclass", "resourcename", "desktopfile"):
-        m = re.search(r'"' + key + r'"\s+s\s+"([^"]*)"', out)
-        if m and m.group(1):
-            classes.add(m.group(1))
+
+    # qdbus6/qdbus (formato simples "key: value")
+    for cmd in (["qdbus6", KWIN_DEST, KWIN_PATH, f"{KWIN_IFACE}.queryWindowInfo"],
+                ["qdbus", KWIN_DEST, KWIN_PATH, f"{KWIN_IFACE}.queryWindowInfo"]):
+        r = _run(cmd)
+        if r and r.returncode == 0 and r.stdout:
+            for line in r.stdout.lower().splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    if k.strip() in ("resourceclass", "resourcename", "desktopfile"):
+                        v = v.strip()
+                        if v:
+                            classes.add(v)
+            if classes:
+                return classes
+
+    # busctl (formato D-Bus estruturado)
+    r = _run(["busctl", "--user", "call", KWIN_DEST, KWIN_PATH, KWIN_IFACE, "queryWindowInfo"])
+    if r and r.returncode == 0 and r.stdout:
+        out = r.stdout.lower()
+        for key in ("resourceclass", "resourcename", "desktopfile"):
+            m = re.search(r'"' + key + r'"\s+s\s+"([^"]*)"', out)
+            if m and m.group(1):
+                classes.add(m.group(1))
     return classes

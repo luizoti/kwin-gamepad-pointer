@@ -146,6 +146,10 @@ class Mapping:
         self.skip_dpad_apps = {
             s.strip().lower() for s in raw_skip.replace(";", ",").split(",") if s.strip()
         }
+        raw_inactive = cp.get("general", "inactive_while_apps", fallback="")
+        self.inactive_while_apps = {
+            s.strip().lower() for s in raw_inactive.replace(";", ",").split(",") if s.strip()
+        }
         self.left_mode = cp.get("sticks", "left", fallback="pointer").strip().lower()
         self.right_mode = cp.get("sticks", "right", fallback="scroll").strip().lower()
         for name in ("left_mode", "right_mode"):
