@@ -35,6 +35,15 @@ from .util import clamp, key_name, log, write_file
 
 __all__ = ["Engine", "is_gamepad", "is_virtual"]
 
+# D-pad pode chegar como eixo HAT (ABS_HAT0*) ou como botoes (BTN_DPAD_*),
+# dependendo do controle/driver. Unificamos ambos no mapeamento logico DPAD_*.
+DPAD_KEY_TO_LOGICAL = {
+    ecodes.BTN_DPAD_UP: "DPAD_UP",
+    ecodes.BTN_DPAD_DOWN: "DPAD_DOWN",
+    ecodes.BTN_DPAD_LEFT: "DPAD_LEFT",
+    ecodes.BTN_DPAD_RIGHT: "DPAD_RIGHT",
+}
+
 
 def is_gamepad(dev: evdev.InputDevice) -> bool:
     caps = dev.capabilities(absinfo=False)
@@ -59,6 +68,7 @@ class Engine:
         self.pending_reload = False
 
         self.devices: dict[str, evdev.InputDevice] = {}
+        self.ignored_paths: set[str] = set()
         self.last_scan = 0.0
 
         self.axes: dict[int, tuple[int, evdev.AbsInfo]] = {}
@@ -123,6 +133,23 @@ class Engine:
         else:
             self.trigger_axes = {}
 
+    def _same_physical_device(self, dev: evdev.InputDevice) -> str | None:
+        """Return the path of an already-monitored device that is the same physical one."""
+        phys = (getattr(dev, "phys", "") or "").strip()
+        uniq = (getattr(dev, "uniq", "") or "").strip()
+        if not phys and not uniq:
+            return None
+        for path, other in self.devices.items():
+            other_phys = (getattr(other, "phys", "") or "").strip()
+            other_uniq = (getattr(other, "uniq", "") or "").strip()
+            if phys and other_phys == phys:
+                # Mesmo endereco fisico; uniq (quando presente) deve coincidir.
+                if not uniq or not other_uniq or other_uniq == uniq:
+                    return path
+            elif not phys and uniq and other_uniq == uniq:
+                return path
+        return None
+
     def refresh_devices(self) -> None:
         now = time.monotonic()
         if now - self.last_scan < 1.0:
@@ -130,12 +157,21 @@ class Engine:
         self.last_scan = now
 
         present = set(evdev.list_devices())
-        for path in present - set(self.devices):
+        # Esqueca ignorados que sumiram (permite reconectar/reaparecer).
+        self.ignored_paths &= present
+
+        for path in present - set(self.devices) - self.ignored_paths:
             try:
                 dev = evdev.InputDevice(path)
             except OSError:
                 continue
             if not is_gamepad(dev) or (not self.include_virtual and is_virtual(dev)):
+                dev.close()
+                continue
+            dup = self._same_physical_device(dev)
+            if dup is not None:
+                log(f"ignorando dispositivo duplicado: {dev.name} ({path}) [mesmo controle que {dup}]")
+                self.ignored_paths.add(path)
                 dev.close()
                 continue
             self.devices[path] = dev
@@ -244,6 +280,23 @@ class Engine:
 
         if not self.active:
             return
+
+        # D-pad como BTN_DPAD_* (EV_KEY) -> mesma acao logica do HAT.
+        # Evita emissao duplicada quando o controle reporta os dois.
+        logical = DPAD_KEY_TO_LOGICAL.get(code)
+        if logical is not None and logical in self.mapping.logical_actions:
+            action = self.mapping.logical_actions.get(logical)
+            if action is None:
+                return
+            if value == 1:
+                self.press(action)
+            elif value == 0:
+                self.release(action)
+            if self.debug:
+                log(f"{key_name(code)} -> {action[0]}:{key_name(action[1]) if action[0]=='key' else action[1]}")
+            return
+            # Sem mapeamento logico: cai no mapeamento por botao (fallback).
+
         action = self.mapping.button_actions.get(code)
         if action is None:
             return
