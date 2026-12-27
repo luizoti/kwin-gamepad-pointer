@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from .constants import DEFAULT_MAPPING, SERVICE_NAME
+from .state import current_state
 from .version import __version__
 
 
@@ -125,6 +126,42 @@ def _restart_service() -> None:
         _notify(f"Falha ao reiniciar serviço: {err}")
 
 
+def _is_active() -> bool:
+    return current_state() == "on"
+
+
+def _status_icon(color: str, base_icon, QtGui, QtCore, QtWidgets=None):
+    size = 64
+    pix = QtGui.QPixmap(size, size)
+    pix.fill(QtCore.Qt.GlobalColor.transparent if hasattr(QtCore.Qt, "GlobalColor") else QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pix)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing if hasattr(QtGui.QPainter, "RenderHint") else QtGui.QPainter.Antialiasing)
+
+    # Círculo de fundo (indica estado)
+    painter.setBrush(QtGui.QColor(color))
+    painter.setPen(QtCore.Qt.PenStyle.NoPen if hasattr(QtCore.Qt, "PenStyle") else QtCore.Qt.NoPen)
+    margin = 4
+    painter.drawEllipse(margin, margin, size - 2 * margin, size - 2 * margin)
+
+    # Ícone do joystick por cima (tintado de branco para contraste)
+    inner = size - 22
+    icon_pix = base_icon.pixmap(inner, inner)
+    if not icon_pix.isNull():
+        tinted = QtGui.QPixmap(icon_pix.size())
+        tinted.fill(QtCore.Qt.GlobalColor.transparent if hasattr(QtCore.Qt, "GlobalColor") else QtCore.Qt.transparent)
+        tp = QtGui.QPainter(tinted)
+        tp.drawPixmap(0, 0, icon_pix)
+        tp.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn if hasattr(QtGui.QPainter, "CompositionMode") else QtGui.QPainter.CompositionMode_SourceIn)
+        tp.fillRect(tinted.rect(), QtGui.QColor("white"))
+        tp.end()
+        x = (size - inner) // 2
+        y = (size - inner) // 2
+        painter.drawPixmap(x, y, tinted)
+
+    painter.end()
+    return QtGui.QIcon(pix)
+
+
 def run_tray() -> int:
     QtWidgets, QtGui, QtCore, is_qt6 = _load_qt()
 
@@ -132,13 +169,18 @@ def run_tray() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("kwin-gamepad-pointer")
 
-    icon = QtGui.QIcon.fromTheme("input-gaming")
-    if icon.isNull():
-        icon = QtGui.QIcon.fromTheme("applications-games")
-    if icon.isNull():
-        icon = app.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_ComputerIcon)
+    base_icon = QtGui.QIcon.fromTheme("input-gaming")
+    if base_icon.isNull():
+        base_icon = QtGui.QIcon.fromTheme("input-gamepad")
+    if base_icon.isNull():
+        base_icon = QtGui.QIcon.fromTheme("applications-games")
+    if base_icon.isNull():
+        base_icon = app.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_ComputerIcon)
 
-    tray = QtWidgets.QSystemTrayIcon(icon)
+    active_icon = _status_icon("#2ecc71", base_icon, QtGui, QtCore)   # verde = ativo
+    inactive_icon = _status_icon("#e74c3c", base_icon, QtGui, QtCore) # vermelho = inativo
+
+    tray = QtWidgets.QSystemTrayIcon(inactive_icon)
     tray.setToolTip(f"kwin-gamepad-pointer v{__version__}")
 
     menu = QtWidgets.QMenu()
@@ -167,6 +209,19 @@ def run_tray() -> int:
     menu.addAction(quit_action)
 
     tray.setContextMenu(menu)
+
+    def refresh() -> None:
+        active = _is_active()
+        tray.setIcon(active_icon if active else inactive_icon)
+        status = "ativo" if active else "inativo"
+        tray.setToolTip(f"kwin-gamepad-pointer v{__version__} — {status}")
+
+    timer = QtCore.QTimer()
+    timer.setInterval(1000)
+    timer.timeout.connect(refresh)
+    timer.start()
+    refresh()
+
     tray.show()
 
     if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
