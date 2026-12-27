@@ -1,4 +1,5 @@
 """kwin-gamepad-pointer: gamepad-as-pointer mode for KDE Plasma (Wayland)."""
 
-__version__ = "1.0.1"
-__all__ = ["__version__"]
+from .version import __version__, get_version
+
+__all__ = ["__version__", "get_version"]
