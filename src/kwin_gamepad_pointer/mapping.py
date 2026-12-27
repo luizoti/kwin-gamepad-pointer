@@ -142,6 +142,10 @@ class Mapping:
         self.hold = max(0.0, cp.getfloat("general", "hold", fallback=5.0))
         self.grab = cp.getboolean("general", "grab", fallback=False)
         self.notify_enabled = cp.getboolean("general", "notify", fallback=True)
+        raw_skip = cp.get("general", "skip_dpad_apps", fallback="")
+        self.skip_dpad_apps = {
+            s.strip().lower() for s in raw_skip.replace(";", ",").split(",") if s.strip()
+        }
         self.left_mode = cp.get("sticks", "left", fallback="pointer").strip().lower()
         self.right_mode = cp.get("sticks", "right", fallback="scroll").strip().lower()
         for name in ("left_mode", "right_mode"):

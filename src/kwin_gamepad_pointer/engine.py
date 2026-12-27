@@ -28,7 +28,7 @@ from .constants import (
     STATE_FILE,
     TICK,
 )
-from .kwin import ensure_kwin_plugin_off
+from .kwin import active_window_classes, ensure_kwin_plugin_off
 from .mapping import Mapping
 from .notify import notify_mode
 from .util import clamp, key_name, log, write_file
@@ -78,6 +78,8 @@ class Engine:
         # Rastreia estado do D-pad por fonte (hat/key) para evitar duplicacao
         # quando o controle emite tanto ABS_HAT quanto BTN_DPAD_*.
         self.dpad_source_active: dict[str, set[str]] = {}
+        self._skip_dpad_cache_until = 0.0
+        self._skip_dpad_cached = False
 
         self.pressed: set[tuple] = set()
         self.held_scroll: set[tuple] = set()
@@ -372,12 +374,29 @@ class Engine:
                     self._dpad_release(name, "hat")
 
     # -------------------------------------------------------------- injecao
+    def _dpad_suppressed(self) -> bool:
+        apps = getattr(self.mapping, "skip_dpad_apps", None)
+        if not apps:
+            return False
+        now = time.monotonic()
+        if now < self._skip_dpad_cache_until:
+            return self._skip_dpad_cached
+        self._skip_dpad_cache_until = now + 0.5
+        try:
+            classes = active_window_classes()
+        except Exception:
+            classes = set()
+        self._skip_dpad_cached = bool(classes & apps)
+        return self._skip_dpad_cached
+
     def _dpad_press(self, name: str, source: str) -> None:
         sources = self.dpad_source_active.setdefault(name, set())
         if sources:
             sources.add(source)
             return
         sources.add(source)
+        if self._dpad_suppressed():
+            return
         action = self.mapping.logical_actions.get(name)
         if action:
             self.press(action)
