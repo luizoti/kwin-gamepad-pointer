@@ -12,7 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 
-BAKED_VERSION = "1.0.9"
+BAKED_VERSION = "1.0.10"
 _MAJOR_MINOR = "1.0"
 
 

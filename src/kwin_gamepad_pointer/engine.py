@@ -75,6 +75,9 @@ class Engine:
         self.trigger_axes: dict[str, int] = {}
         self.trigger_on: dict[str, bool] = {}
         self.hat = {ecodes.ABS_HAT0X: 0, ecodes.ABS_HAT0Y: 0}
+        # Rastreia estado do D-pad por fonte (hat/key) para evitar duplicacao
+        # quando o controle emite tanto ABS_HAT quanto BTN_DPAD_*.
+        self.dpad_source_active: dict[str, set[str]] = {}
 
         self.pressed: set[tuple] = set()
         self.held_scroll: set[tuple] = set()
@@ -199,6 +202,11 @@ class Engine:
         self.trigger_on.clear()
         self.trigger_level.clear()
         self.axes.clear()
+        if hasattr(self, "dpad_source_active"):
+            self.dpad_source_active.clear()
+        else:
+            self.dpad_source_active = {}
+        self.hat = {ecodes.ABS_HAT0X: 0, ecodes.ABS_HAT0Y: 0}
 
     # --------------------------------------------------------------- modo
     def set_active(self, on: bool) -> bool:
@@ -218,6 +226,8 @@ class Engine:
             for k in self.acc_wheel:
                 self.acc_wheel[k] = 0.0
             self.trigger_level.clear()
+            if hasattr(self, "dpad_source_active"):
+                self.dpad_source_active.clear()
             if self.mapping.grab:
                 for dev in self.devices.values():
                     try:
@@ -289,13 +299,13 @@ class Engine:
             if action is None:
                 return
             if value == 1:
-                self.press(action)
+                self._dpad_press(logical, "key")
             elif value == 0:
-                self.release(action)
+                self._dpad_release(logical, "key")
             if self.debug:
                 log(f"{key_name(code)} -> {action[0]}:{key_name(action[1]) if action[0]=='key' else action[1]}")
             return
-            # Sem mapeamento logico: cai no mapeamento por botao (fallback).
+        # Sem mapeamento logico para DPAD_*: cai no mapeamento por botao (fallback).
 
         action = self.mapping.button_actions.get(code)
         if action is None:
@@ -354,15 +364,33 @@ class Engine:
         ):
             value = self.hat.get(code, 0)
             for name, direction in names:
-                action = self.mapping.logical_actions.get(name)
-                if action is None:
+                if name not in self.mapping.logical_actions:
                     continue
                 if value == direction:
-                    self.press(action)
+                    self._dpad_press(name, "hat")
                 else:
-                    self.release(action)
+                    self._dpad_release(name, "hat")
 
     # -------------------------------------------------------------- injecao
+    def _dpad_press(self, name: str, source: str) -> None:
+        sources = self.dpad_source_active.setdefault(name, set())
+        if sources:
+            sources.add(source)
+            return
+        sources.add(source)
+        action = self.mapping.logical_actions.get(name)
+        if action:
+            self.press(action)
+
+    def _dpad_release(self, name: str, source: str) -> None:
+        sources = self.dpad_source_active.setdefault(name, set())
+        sources.discard(source)
+        if sources:
+            return
+        action = self.mapping.logical_actions.get(name)
+        if action:
+            self.release(action)
+
     def press(self, action) -> None:
         if not self.active or not action or action in self.pressed:
             return
@@ -400,6 +428,8 @@ class Engine:
         for action in list(self.pressed):
             self.release(action)
         self.held_scroll.clear()
+        if hasattr(self, "dpad_source_active"):
+            self.dpad_source_active.clear()
 
     def repeat(self, now: float) -> None:
         for code, stamp in list(self.held_keys.items()):
