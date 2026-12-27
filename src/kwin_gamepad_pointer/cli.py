@@ -126,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     ):
         return _dispatch_installer(argv)
 
+    from .version import __version__
+
     ap = argparse.ArgumentParser(description="Modo ponteiro configuravel para controle (KDE/uinput)")
     ap.add_argument("--mapping", default=DEFAULT_MAPPING, help="arquivo de mapeamento")
     ap.add_argument("--chord", default=None,
@@ -141,7 +143,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--install", action="store_true",
                     help="instala dependencias, pacote e servico systemd (ver: install --help)")
+    ap.add_argument("--version", action="store_true", help="mostra a versao e sai")
+    ap.add_argument("--tray", action="store_true",
+                    help="abre o icone de bandeja (tray) para controlar o servico (padrao)")
+    ap.add_argument("--daemon", action="store_true",
+                    help="executa o daemon do mapeamento (usado pelo servico systemd)")
     args = ap.parse_args(argv)
+
+    if args.version:
+        print(f"kwin-gamepad-pointer {__version__}")
+        return 0
+
+    # Tray é o modo padrão quando nenhum modo explicito foi pedido.
+    explicit_mode = any((
+        args.status, args.on, args.off, args.toggle,
+        args.init_config, args.listen, args.daemon,
+    ))
+    if args.tray or not explicit_mode:
+        from .tray import run_tray
+        return run_tray()
 
     if args.init_config:
         from .mapping import DEFAULT_CONFIG

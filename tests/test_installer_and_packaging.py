@@ -129,7 +129,7 @@ class TestRenderUnit(unittest.TestCase):
             include_virtual=True,
         )
         self.assertIn(
-            "ExecStart=/home/user/.local/bin/gamepad-pointer-toggle "
+            "ExecStart=/home/user/.local/bin/gamepad-pointer-toggle --daemon "
             "--chord BTN_THUMBL+BTN_THUMBR --include-virtual",
             text,
         )

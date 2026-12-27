@@ -74,7 +74,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/gamepad-pointer-toggle
+ExecStart=%h/.local/bin/gamepad-pointer-toggle --daemon
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
@@ -375,7 +375,7 @@ def load_unit_template() -> str:
 
 
 def render_unit(binary: Path, chord: str | None = None, include_virtual: bool = False) -> str:
-    extras: list[str] = []
+    extras: list[str] = ["--daemon"]
     if chord:
         extras += ["--chord", chord]
     if include_virtual:
